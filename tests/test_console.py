@@ -174,8 +174,12 @@ def test_one_click_start_script_uses_hidden_pythonw_entry():
     assert "wscript.exe" in command
     assert "start_console.vbs" in command
     assert "pause" not in command
-    assert "pythonw.exe" in script
-    assert "launcher.py" in script
+    assert "work\\recovery-autostash-38e10b6" in script
+    assert "filesystem.folderexists(runtimeroot)" in script
+    assert 'filesystem.buildpath(projectroot, ".venv\\scripts\\pythonw.exe")' in script
+    assert 'filesystem.buildpath(runtimeroot, "launcher.py")' in script
+    assert 'filesystem.buildpath(projectroot, "launcher.py")' not in script
+    assert "shell.currentdirectory = runtimeroot" in script
     assert ", 0, false" in script
     assert "fileexists(launcherpath)" in script
     assert "on error resume next" in script
@@ -186,9 +190,11 @@ def test_one_click_start_script_uses_hidden_pythonw_entry():
 def test_hidden_entry_keeps_dashboard_owned_by_launcher():
     root = Path(create_app().root_path).parent
     command = (root / "start_console.cmd").read_text(encoding="utf-8")
-    launcher = (root / "launcher.py").read_text(encoding="utf-8")
+    launcher = (
+        root / "work" / "recovery-autostash-38e10b6" / "launcher.py"
+    ).read_text(encoding="utf-8")
 
-    assert "http://127.0.0.1:5000/" in launcher
+    assert "http://127.0.0.1:5000/console/overview" in launcher
     assert "Start-Process 'http://127.0.0.1:5000/'" not in command
 
 

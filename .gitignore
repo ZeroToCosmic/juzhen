@@ -48,6 +48,10 @@ config.pre-live-observe*.json
 data/*
 !data/.gitkeep
 
+# Isolated test harness runtime state
+test_harness/state/
+test_harness/logs/
+
 # Generated/runtime directories
 logs/
 work/

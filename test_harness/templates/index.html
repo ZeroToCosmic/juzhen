@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>虚拟中控测试台</title>
+<style>
+  body { font-family: "Segoe UI", "Microsoft YaHei", sans-serif; margin: 0; background: #f5f6f8; color: #1c2733; }
+  header { background: #17212b; color: #fff; padding: 14px 22px; display: flex; align-items: center; gap: 18px; }
+  header h1 { font-size: 18px; margin: 0; }
+  .badge { font-size: 12px; padding: 3px 10px; border-radius: 10px; }
+  .badge.ok { background: #1f8a4c; }
+  .badge.warn { background: #b7791f; }
+  main { padding: 18px 22px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  section { background: #fff; border: 1px solid #dfe3e8; border-radius: 8px; padding: 14px 16px; }
+  section h2 { font-size: 14px; margin: 0 0 10px; color: #33506b; }
+  .row { display: flex; gap: 10px; margin-bottom: 8px; align-items: center; flex-wrap: wrap; }
+  label { font-size: 12px; color: #4a5a6a; min-width: 90px; }
+  input, select, textarea { padding: 6px 8px; border: 1px solid #c9d2dc; border-radius: 4px; font-size: 13px; }
+  input, select { width: 180px; }
+  textarea { width: 100%; font-family: Consolas, monospace; font-size: 12px; box-sizing: border-box; }
+  .actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  button { padding: 7px 14px; border: none; border-radius: 4px; background: #2b6cb0; color: #fff; cursor: pointer; font-size: 13px; }
+  button:hover { background: #245a94; }
+  button.stop { background: #b13e3e; }
+  button.stop:hover { background: #933232; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { border-bottom: 1px solid #e3e8ee; padding: 6px 8px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+  th { background: #eef2f6; color: #33506b; }
+  .status-pill { padding: 2px 8px; border-radius: 8px; font-size: 11px; }
+  .status-pill.RECEIVED, .status-pill.RUNNING { background: #fff3cd; }
+  .status-pill.SUCCESS { background: #d4edda; }
+  .status-pill.FAILED { background: #f8d7da; }
+  #log { background: #101418; color: #b8e0b8; font-family: Consolas, monospace; font-size: 12px; padding: 10px; height: 220px; overflow-y: auto; border-radius: 6px; margin-top: 10px; }
+  .span2 { grid-column: span 2; }
+</style>
+</head>
+<body>
+<header>
+  <h1>虚拟中控测试台（隔离）</h1>
+  <span class="badge" id="central-badge">中控启动中...</span>
+  <span class="badge" id="agent-badge">Agent 未启动</span>
+</header>
+<main>
+  <section>
+    <h2>任务下发</h2>
+    <div class="row"><label>任务类型</label><select id="task-type">
+      <option value="comment">comment（评论）</option>
+      <option value="browse">browse（浏览器策略）</option>
+      <option value="like">like</option>
+      <option value="follow">follow</option>
+      <option value="publish">publish</option>
+      <option value="deploy">deploy</option>
+    </select></div>
+    <div class="row"><label>账号 ID</label><input id="account" value="acc-1"></div>
+    <div class="row"><label>AdsPower 窗口</label><input id="profile" placeholder="profile_id（可空）"></div>
+    <div class="row"><label>文案 (comment)</label><input id="text" value="hello from virtual central"></div>
+    <div class="row"><label>目标 URL (browse)</label><input id="url" value="https://www.tiktok.com"></div>
+    <div class="row"><label>strategy JSON</label><textarea id="strategy-json" rows="7"></textarea></div>
+    <div class="row"><label>elements JSON</label><textarea id="elements-json" rows="4"></textarea></div>
+    <div class="actions">
+      <button onclick="api('/api/register', {})">注册设备</button>
+      <button onclick="api('/api/import-activate', pick(['account','profile','identity','tenant']))">导入并激活账号</button>
+      <button onclick="dispatch()">下发任务 + 调度</button>
+      <button onclick="oneShot()">一键全流程</button>
+    </div>
+  </section>
+  <section>
+    <h2>本机 Agent</h2>
+    <div class="row"><label>执行器</label><select id="executor">
+      <option value="stub">stub（假执行）</option>
+      <option value="real">real（AdsPower 真浏览器）</option>
+    </select></div>
+    <div class="actions">
+      <button onclick="agentStart()">启动 Agent</button>
+      <button class="stop" onclick="agentStop()">停止 Agent</button>
+      <button onclick="refreshTasks()">刷新任务</button>
+    </div>
+    <h2 style="margin-top:14px">本机任务列表</h2>
+    <table>
+      <thead><tr><th>子任务 ID</th><th>账号</th><th>窗口</th><th>状态</th><th>接收时间</th><th>结果</th></tr></thead>
+      <tbody id="task-body"></tbody>
+    </table>
+  </section>
+  <section class="span2">
+    <h2>日志</h2>
+    <div id="log"></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const base = { tenant: "tenant-default", device: "win-01", session: "sess-1" };
+const DEFAULT_STRATEGY = {
+  target_url: "https://www.tiktok.com", ready_element_id: "ready-1",
+  readiness_timeout_seconds: 30, run_mode: "once", loop_duration_minutes: 1,
+  actions: [{ id: "a1", type: "wait", duration_seconds: 2 }]
+};
+const DEFAULT_ELEMENTS = [{ id: "ready-1", definition: { locators: [{ type: "css", value: "body" }] } }];
+$("strategy-json").value = JSON.stringify(DEFAULT_STRATEGY, null, 2);
+$("elements-json").value = JSON.stringify(DEFAULT_ELEMENTS, null, 2);
+
+function pick(names) {
+  const out = { ...base };
+  for (const name of names) {
+    const el = $(name);
+    if (el) out[name] = el.value;
+  }
+  return out;
+}
+
+async function api(path, payload) {
+  const resp = await fetch(path, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const body = await resp.json().catch(() => ({}));
+  if (!resp.ok) logLine("失败: " + (body.error || resp.status));
+  return body;
+}
+
+function dispatch() {
+  const body = pick(["account", "text", "url"]);
+  body.task_type = $("task-type").value;
+  body.strategy_json = $("strategy-json").value;
+  body.elements_json = $("elements-json").value;
+  api("/api/dispatch", body);
+}
+
+function oneShot() {
+  api("/api/register", {}).then(() =>
+    api("/api/import-activate", pick(["account", "profile", "identity", "tenant"]))
+  ).then(() => dispatch());
+}
+
+function agentStart() {
+  api("/api/agent/start", { executor: $("executor").value });
+}
+function agentStop() {
+  api("/api/agent/stop", {});
+}
+
+function logLine(line) {
+  const div = $("log");
+  div.textContent = div.textContent ? div.textContent + "\n" + line : line;
+  div.scrollTop = div.scrollHeight;
+}
+
+async function refreshStatus() {
+  const resp = await fetch("/api/status");
+  const body = await resp.json();
+  const cb = $("central-badge"), ab = $("agent-badge");
+  if (body.central.running) {
+    cb.textContent = "中控运行中 " + body.central.url;
+    cb.className = "badge ok";
+  } else { cb.textContent = "中控未运行"; cb.className = "badge warn"; }
+  ab.textContent = body.agent.running ? "Agent 运行中 (" + body.agent.executor + ")" : "Agent 未启动";
+  ab.className = "badge " + (body.agent.running ? "ok" : "warn");
+  if (body.log && body.log.length) { $("log").textContent = body.log.join("\n"); $("log").scrollTop = $("log").scrollHeight; }
+}
+
+async function refreshTasks() {
+  const resp = await fetch("/api/tasks");
+  const body = await resp.json();
+  const tbody = $("task-body");
+  tbody.innerHTML = "";
+  for (const t of (body.tasks || [])) {
+    const result = (t.result && typeof t.result === "object" ? t.result : {});
+    const summary = result.result_data || result.error_code || "";
+    const tr = document.createElement("tr");
+    tr.innerHTML =
+      `<td>${t.subtask_id || ""}</td><td>${t.account_id || ""}</td><td>${t.profile_id || ""}</td>` +
+      `<td><span class="status-pill ${t.status || ""}">${t.status || ""}</span></td>` +
+      `<td>${t.received_at || ""}</td><td>${String(summary).slice(0, 60)}</td>`;
+    tbody.appendChild(tr);
+  }
+}
+
+refreshStatus(); refreshTasks();
+setInterval(refreshStatus, 3000);
+setInterval(refreshTasks, 2000);
+</script>
+</body>
+</html>

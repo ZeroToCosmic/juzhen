@@ -10,6 +10,7 @@ import uuid
 from agent import config
 from agent.client import CentralClient, CentralError
 from agent.protocol import Executor, ExecutionOutcome
+from agent.task_store import TaskStore
 
 log = logging.getLogger(__name__)
 
@@ -24,9 +25,11 @@ class AgentWorker:
         heartbeat_interval: float | None = None,
         renew_interval: float | None = None,
         stop_event: threading.Event | None = None,
+        store: TaskStore | None = None,
     ):
         self.client = client
         self.executor = executor
+        self.store = store
         self.capabilities = capabilities or {
             "actions": ["open", "scroll", "submit"],
             "strategy_versions": ["1.0.0"],
@@ -70,8 +73,14 @@ class AgentWorker:
             subtasks = self.client.pull_subtasks()
         except CentralError as error:
             return {"pulled": 0, "processed": 0, "error": str(error)}
+        if self.store is not None:
+            for subtask in subtasks:
+                self.store.upsert_pulled(subtask)
+            pending = self.store.list_pending()
+        else:
+            pending = subtasks
         processed = 0
-        for subtask in subtasks:
+        for subtask in pending:
             self._process(subtask)
             processed += 1
         return {"pulled": len(subtasks), "processed": processed}
@@ -87,6 +96,8 @@ class AgentWorker:
     def _process(self, subtask: dict) -> None:
         subtask_id = subtask["subtask_id"]
         generation = subtask["lease_generation"]
+        if self.store is not None:
+            self.store.set_running(subtask_id)
         started = time.monotonic()
         outcome = self.executor.execute(subtask)
         duration_ms = int((time.monotonic() - started) * 1000)
@@ -113,6 +124,11 @@ class AgentWorker:
                     )
                 except CentralError:
                     log.exception("handle submit failed for %s", subtask_id)
+            if self.store is not None:
+                self.store.finish(
+                    subtask_id, "SUCCESS",
+                    {"duration_ms": duration_ms, "result_data": outcome.result_data},
+                )
         else:
             try:
                 self.client.submit_result(
@@ -126,3 +142,12 @@ class AgentWorker:
                 )
             except CentralError as error:
                 log.warning("failure report failed for %s: %s", subtask_id, error)
+            if self.store is not None:
+                self.store.finish(
+                    subtask_id, "FAILED",
+                    {
+                        "duration_ms": duration_ms,
+                        "error_category": outcome.error_category,
+                        "error_code": outcome.error_code,
+                    },
+                )

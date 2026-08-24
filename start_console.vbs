@@ -1,12 +1,18 @@
 Option Explicit
 
-Dim shell, filesystem, projectRoot, pythonwPath, launcherPath, command
+Dim shell, filesystem, projectRoot, runtimeRoot, pythonwPath, launcherPath, command
 Set shell = CreateObject("WScript.Shell")
 Set filesystem = CreateObject("Scripting.FileSystemObject")
 
 projectRoot = filesystem.GetParentFolderName(WScript.ScriptFullName)
+runtimeRoot = filesystem.BuildPath(projectRoot, "work\verify-first-upload-20260821")
 pythonwPath = filesystem.BuildPath(projectRoot, ".venv\Scripts\pythonw.exe")
-launcherPath = filesystem.BuildPath(projectRoot, "launcher.py")
+launcherPath = filesystem.BuildPath(runtimeRoot, "launcher.py")
+
+If Not filesystem.FolderExists(runtimeRoot) Then
+    MsgBox "Recovered runtime is missing. Restore the recovered workspace before starting.", 16, "Launcher startup failed"
+    WScript.Quit 1
+End If
 
 If Not filesystem.FileExists(pythonwPath) Then
     MsgBox "Launcher environment is incomplete. Reinstall dependencies.", 16, "Launcher startup failed"
@@ -18,7 +24,7 @@ If Not filesystem.FileExists(launcherPath) Then
     WScript.Quit 1
 End If
 
-shell.CurrentDirectory = projectRoot
+shell.CurrentDirectory = runtimeRoot
 command = """" & pythonwPath & """ """ & launcherPath & """"
 On Error Resume Next
 shell.Run command, 0, False
